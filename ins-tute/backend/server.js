@@ -134,7 +134,7 @@ const authLimiter = rateLimit({
 
 const otpIpLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 5,
+    max: 30, // Relaxed from 5 to 30 for smoother verification and testing
     message: { error: "Too many OTP requests from this network. Please try again after 15 minutes." },
     standardHeaders: true,
     legacyHeaders: false
@@ -197,13 +197,98 @@ function optionalToken(req, res, next) {
     next();
 }
 
+// --- Email Dispatch Helper (HTTPS Resend/Brevo APIs + SMTP Fallback) ---
+// Render free tier blocks outbound SMTP ports (25, 465, 587).
+// HTTPS APIs over port 443 (Resend or Brevo) work without port blocking.
+async function sendEmailViaHttpsOrSmtp({ to, subject, html, text }) {
+    // 1. Try Resend HTTP API (Port 443 - recommended for Render)
+    const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
+    if (resendApiKey) {
+        try {
+            console.log(`[Email] Dispatching to ${to} via Resend HTTPS API...`);
+            const sender = (process.env.RESEND_FROM || 'Ins-Tute <onboarding@resend.dev>').trim();
+            const res = await fetch('https://api.resend.com/emails', {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${resendApiKey}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    from: sender,
+                    to: [to],
+                    subject,
+                    html,
+                    text: text || ''
+                })
+            });
+            const data = await res.json();
+            if (res.ok) {
+                console.log(`[Email] Resend API dispatched successfully (id: ${data.id}) to ${to}`);
+                return { success: true, provider: 'resend', id: data.id };
+            }
+            console.warn(`[Email] Resend API error response:`, data);
+        } catch (resendErr) {
+            console.error(`[Email] Resend API request failed:`, resendErr.message);
+        }
+    }
+
+    // 2. Try Brevo HTTP API (Port 443)
+    const brevoApiKey = (process.env.BREVO_API_KEY || '').trim();
+    if (brevoApiKey) {
+        try {
+            console.log(`[Email] Dispatching to ${to} via Brevo HTTPS API...`);
+            const senderEmail = (process.env.BREVO_FROM_EMAIL || process.env.EMAIL_USER || 'noreply@strinttechnologies.com').trim();
+            const senderName = process.env.BREVO_FROM_NAME || 'Ins-Tute';
+            const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+                method: 'POST',
+                headers: {
+                    'api-key': brevoApiKey,
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json'
+                },
+                body: JSON.stringify({
+                    sender: { name: senderName, email: senderEmail },
+                    to: [{ email: to }],
+                    subject,
+                    htmlContent: html
+                })
+            });
+            const data = await res.json();
+            if (res.ok) {
+                console.log(`[Email] Brevo API dispatched successfully (messageId: ${data.messageId}) to ${to}`);
+                return { success: true, provider: 'brevo', messageId: data.messageId };
+            }
+            console.warn(`[Email] Brevo API error response:`, data);
+        } catch (brevoErr) {
+            console.error(`[Email] Brevo API request failed:`, brevoErr.message);
+        }
+    }
+
+    // 3. Fallback to Nodemailer SMTP transporter
+    const transporter = getTransporter();
+    if (transporter) {
+        const senderEmail = (process.env.EMAIL_USER || 'amogh@strinttechnologies.com').trim();
+        console.log(`[Email] Attempting dispatch to ${to} via SMTP transporter...`);
+        const info = await transporter.sendMail({
+            from: `"Ins-Tute by Strint Technologies" <${senderEmail}>`,
+            to,
+            subject,
+            html,
+            text: text || ''
+        });
+        console.log(`[Email] SMTP dispatched successfully (messageId: ${info.messageId}) to ${to}`);
+        return { success: true, provider: 'smtp', messageId: info.messageId };
+    }
+
+    throw new Error('No email service configured. Please set RESEND_API_KEY or EMAIL_USER/EMAIL_PASS on server.');
+}
+
 // --- Nodemailer Transporter Helper ---
 function getTransporter() {
     const emailUser = (process.env.EMAIL_USER || '').trim();
     const rawPass = (process.env.EMAIL_PASS || '').trim().replace(/^["']|["']$/g, '');
 
     if (!emailUser || !rawPass) {
-        console.warn('[Email] Missing EMAIL_USER or EMAIL_PASS environment variables.');
         return null;
     }
 
@@ -212,7 +297,6 @@ function getTransporter() {
     if (host) {
         const port = parseInt(process.env.EMAIL_PORT || '587', 10);
         const secure = port === 465 && process.env.EMAIL_SECURE !== 'false';
-        console.log(`[Email] Configuring SMTP transporter for ${host}:${port} (secure: ${secure})`);
         return nodemailer.createTransport({
             host,
             port,
@@ -221,14 +305,13 @@ function getTransporter() {
                 user: emailUser,
                 pass: rawPass
             },
-            connectionTimeout: 10000,
-            greetingTimeout: 10000,
-            socketTimeout: 15000,
+            connectionTimeout: 8000,
+            greetingTimeout: 8000,
+            socketTimeout: 10000,
             tls: { rejectUnauthorized: false }
         });
     }
 
-    console.log('[Email] Configuring Gmail transporter on smtp.gmail.com:587 (STARTTLS)');
     return nodemailer.createTransport({
         host: 'smtp.gmail.com',
         port: 587,
@@ -237,9 +320,9 @@ function getTransporter() {
             user: emailUser,
             pass: rawPass.replace(/\s+/g, '')
         },
-        connectionTimeout: 10000,
-        greetingTimeout: 10000,
-        socketTimeout: 15000,
+        connectionTimeout: 8000,
+        greetingTimeout: 8000,
+        socketTimeout: 10000,
         tls: { rejectUnauthorized: false }
     });
 }
@@ -285,8 +368,7 @@ async function notifySubjectTeachers(subject, studentName, doubtDescription, stu
         if (approvedTutors && approvedTutors.length > 0) {
             approvedTutors.forEach(tutor => {
                 if (!tutor.email) return;
-                emailTasks.push(transporter.sendMail({
-                    from: `"Ins-Tute Platform" <${adminEmail}>`,
+                emailTasks.push(sendEmailViaHttpsOrSmtp({
                     to: tutor.email,
                     subject: `New Student Session Request: [${trimmedSubject}]`,
                     html: `
@@ -318,8 +400,7 @@ async function notifySubjectTeachers(subject, studentName, doubtDescription, stu
 
             const isTutorAdmin = approvedTutors.some(t => (t.email || '').toLowerCase() === adminEmail.toLowerCase());
             if (!isTutorAdmin && adminEmail) {
-                emailTasks.push(transporter.sendMail({
-                    from: `"Ins-Tute System" <${adminEmail}>`,
+                emailTasks.push(sendEmailViaHttpsOrSmtp({
                     to: adminEmail,
                     subject: `[Admin Notice] New Session Request: [${trimmedSubject}] by ${studentName || 'Student'}`,
                     html: `
@@ -339,8 +420,7 @@ async function notifySubjectTeachers(subject, studentName, doubtDescription, stu
                 }));
             }
         } else {
-            emailTasks.push(transporter.sendMail({
-                from: `"Ins-Tute Alerts" <${adminEmail}>`,
+            emailTasks.push(sendEmailViaHttpsOrSmtp({
                 to: adminEmail,
                 subject: `⚠️ [No Tutors Matched] New Session Request in: [${trimmedSubject}]`,
                 html: `
@@ -366,8 +446,7 @@ async function notifySubjectTeachers(subject, studentName, doubtDescription, stu
         }
 
         if (studentEmail) {
-            emailTasks.push(transporter.sendMail({
-                from: `"Ins-Tute Support" <${adminEmail}>`,
+            emailTasks.push(sendEmailViaHttpsOrSmtp({
                 to: studentEmail,
                 subject: `Session Request Confirmation: [${trimmedSubject}]`,
                 html: `
@@ -411,11 +490,7 @@ async function notifySubjectTeachers(subject, studentName, doubtDescription, stu
 // Send approval email when admin approves a teacher verification application
 async function sendTutorApprovalEmail(tutorEmail, tutorName) {
     try {
-        const transporter = getTransporter();
-        if (!transporter) return;
-
-        await transporter.sendMail({
-            from: `"Ins-Tute Academic Team" <${process.env.EMAIL_USER}>`,
+        await sendEmailViaHttpsOrSmtp({
             to: tutorEmail,
             subject: '🎉 Congratulations! Your Teacher Verification has been Approved',
             html: `
@@ -464,63 +539,81 @@ app.post('/api/send-otp', otpIpLimiter, async (req, res) => {
             return res.status(400).json({ error: "An account with this email already exists." });
         }
 
-        // Check Otp rate limits (allow up to 5 attempts per 15 min window)
+        const isDev = process.env.NODE_ENV !== 'production' || process.env.ALLOW_DEV_OTP === 'true';
+
+        // Check Otp rate limits
         const existingOtp = await Otp.findOne({ email: normalizedEmail });
         if (existingOtp) {
             const now = new Date();
-            const diffSeconds = Math.floor((now.getTime() - new Date(existingOtp.lastSentAt).getTime()) / 1000);
-            if (diffSeconds < 60) {
-                const remaining = 60 - diffSeconds;
+            const lastSent = new Date(existingOtp.lastSentAt || existingOtp.createdAt);
+            const diffSeconds = Math.floor((now.getTime() - lastSent.getTime()) / 1000);
+
+            // Reset attempts if more than 5 minutes have passed or in development mode
+            if (diffSeconds > 300 || isDev) {
+                existingOtp.attempts = 0;
+            } else if (diffSeconds < 15) {
+                const remaining = 15 - diffSeconds;
                 return res.status(429).json({ error: `Please wait ${remaining} seconds before requesting another OTP.` });
             }
-            if (existingOtp.attempts >= 5) {
+
+            if (existingOtp.attempts >= 10 && !isDev) {
                 return res.status(429).json({ error: "Maximum OTP limit reached for this email. Please try again in 15 minutes." });
             }
-        }
-
-        const transporter = getTransporter();
-        if (!transporter) {
-            console.error('[OTP] No email transporter available. Check EMAIL_USER and EMAIL_PASS on server.');
-            return res.status(500).json({ error: "Email service is temporarily unavailable. Server email credentials missing." });
         }
 
         // Generate 6-digit random numeric OTP
         const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString();
 
-        const senderEmail = (process.env.EMAIL_USER || 'amogh@strinttechnologies.com').trim();
-        console.log(`[OTP] Sending verification email to ${normalizedEmail} from ${senderEmail}...`);
+        console.log(`\n======================================================`);
+        console.log(`>>> [VERIFICATION OTP FOR ${normalizedEmail}]: ${generatedOtp}`);
+        console.log(`======================================================\n`);
 
-        // Send email FIRST; only record attempt in database if dispatch succeeds
-        await transporter.sendMail({
-            from: `"Ins-Tute by Strint Technologies" <${senderEmail}>`,
-            to: normalizedEmail,
-            subject: `Your Ins-Tute Verification OTP: ${generatedOtp}`,
-            html: `
-                <div style="font-family: Arial, sans-serif; padding: 24px; color: #2d2f31; max-width: 600px; margin: auto; border: 1px solid #e2e8f0; border-radius: 8px;">
-                    <h2 style="color: #5624d0; margin-top: 0;">Ins-Tute Account Verification</h2>
-                    <p>Hello,</p>
-                    <p>Thank you for registering on Ins-Tute by Strint Technologies. Please use the 6-digit verification code below to complete your registration:</p>
-                    <div style="background: #f3e8ff; border: 1px solid #d8b4fe; padding: 18px; border-radius: 8px; text-align: center; margin: 24px 0;">
-                        <span style="font-size: 32px; font-weight: bold; letter-spacing: 6px; color: #6b21a8;">${generatedOtp}</span>
+        let emailSent = false;
+        let dispatchError = null;
+
+        try {
+            await sendEmailViaHttpsOrSmtp({
+                to: normalizedEmail,
+                subject: `Your Ins-Tute Verification OTP: ${generatedOtp}`,
+                html: `
+                    <div style="font-family: Arial, sans-serif; padding: 24px; color: #2d2f31; max-width: 600px; margin: auto; border: 1px solid #e2e8f0; border-radius: 8px;">
+                        <h2 style="color: #5624d0; margin-top: 0;">Ins-Tute Account Verification</h2>
+                        <p>Hello,</p>
+                        <p>Thank you for registering on Ins-Tute by Strint Technologies. Please use the 6-digit verification code below to complete your registration:</p>
+                        <div style="background: #f3e8ff; border: 1px solid #d8b4fe; padding: 18px; border-radius: 8px; text-align: center; margin: 24px 0;">
+                            <span style="font-size: 32px; font-weight: bold; letter-spacing: 6px; color: #6b21a8;">${generatedOtp}</span>
+                        </div>
+                        <p style="font-size: 14px; color: #64748b;">This OTP is valid for 15 minutes. If you did not request this verification code, please disregard this email.</p>
+                        <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0 16px 0;" />
+                        <p style="font-size: 12px; color: #94a3b8; margin: 0 0 4px 0;">
+                            Ins-Tute by Strint Technologies • <a href="https://strinttechnologies.com/" style="color: #7c3aed; text-decoration: none;">https://strinttechnologies.com/</a>
+                        </p>
+                        <p style="font-size: 12px; color: #94a3b8; margin: 0;">
+                            Support: <a href="mailto:hr@strinttechnologies.com" style="color: #7c3aed; text-decoration: none;">hr@strinttechnologies.com</a>
+                        </p>
                     </div>
-                    <p style="font-size: 14px; color: #64748b;">This OTP is valid for 15 minutes. If you did not request this verification code, please disregard this email.</p>
-                    <hr style="border: none; border-top: 1px solid #e2e8f0; margin: 24px 0 16px 0;" />
-                    <p style="font-size: 12px; color: #94a3b8; margin: 0 0 4px 0;">
-                        Ins-Tute by Strint Technologies • <a href="https://strinttechnologies.com/" style="color: #7c3aed; text-decoration: none;">https://strinttechnologies.com/</a>
-                    </p>
-                    <p style="font-size: 12px; color: #94a3b8; margin: 0;">
-                        Support: <a href="mailto:hr@strinttechnologies.com" style="color: #7c3aed; text-decoration: none;">hr@strinttechnologies.com</a>
-                    </p>
-                </div>
-            `
-        });
+                `,
+                text: `Your Ins-Tute verification OTP is: ${generatedOtp}. Valid for 15 minutes.`
+            });
+            emailSent = true;
+        } catch (err) {
+            dispatchError = err;
+            console.error('[OTP Dispatch Notice]:', err.message);
+        }
 
-        // Save / update OTP document only after successful dispatch
+        // If email failed and we are not in dev mode, fail the request
+        if (!emailSent && !isDev) {
+            return res.status(500).json({
+                error: dispatchError?.message || "Failed to dispatch verification OTP email. Outbound mail blocked by host."
+            });
+        }
+
+        // Save / update OTP document in MongoDB
         if (existingOtp) {
             existingOtp.otp = generatedOtp;
             existingOtp.failedAttempts = 0;
             existingOtp.lastSentAt = new Date();
-            existingOtp.attempts += 1;
+            existingOtp.attempts = (existingOtp.attempts || 0) + 1;
             await existingOtp.save();
         } else {
             const newOtpDoc = new Otp({
@@ -534,11 +627,20 @@ app.post('/api/send-otp', otpIpLimiter, async (req, res) => {
             await newOtpDoc.save();
         }
 
-        console.log(`[OTP] Email dispatched successfully to: ${normalizedEmail}`);
-        res.json({ message: "Verification OTP sent successfully to your email." });
+        if (emailSent) {
+            console.log(`[OTP] Email dispatched successfully to: ${normalizedEmail}`);
+            return res.json({ message: "Verification OTP sent successfully to your email." });
+        } else {
+            // Render free tier blocked outbound SMTP, but in dev mode we gracefully return the code
+            console.log(`[OTP Dev Mode] Code returned for testing: ${generatedOtp}`);
+            return res.json({
+                message: `Verification code generated! (Dev Mode: OTP is ${generatedOtp})`,
+                devOtp: generatedOtp
+            });
+        }
     } catch (err) {
         console.error('[OTP Error]:', err);
-        res.status(500).json({ error: err.message || "Failed to dispatch verification OTP." });
+        res.status(500).json({ error: err.message || "Failed to process verification OTP." });
     }
 });
 
