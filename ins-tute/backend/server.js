@@ -210,8 +210,8 @@ function getTransporter() {
     const host = (process.env.EMAIL_HOST || (emailUser.includes('strinttechnologies.com') ? 'mail.strinttechnologies.com' : '')).trim();
 
     if (host) {
-        const port = parseInt(process.env.EMAIL_PORT || '465', 10);
-        const secure = process.env.EMAIL_SECURE !== 'false' && port === 465;
+        const port = parseInt(process.env.EMAIL_PORT || '587', 10);
+        const secure = port === 465 && process.env.EMAIL_SECURE !== 'false';
         console.log(`[Email] Configuring SMTP transporter for ${host}:${port} (secure: ${secure})`);
         return nodemailer.createTransport({
             host,
