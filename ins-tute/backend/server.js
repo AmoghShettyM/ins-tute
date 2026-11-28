@@ -228,16 +228,19 @@ function getTransporter() {
         });
     }
 
-    console.log('[Email] Configuring default Gmail transporter');
+    console.log('[Email] Configuring Gmail transporter on smtp.gmail.com:587 (STARTTLS)');
     return nodemailer.createTransport({
-        service: 'gmail',
+        host: 'smtp.gmail.com',
+        port: 587,
+        secure: false,
         auth: {
             user: emailUser,
             pass: rawPass.replace(/\s+/g, '')
         },
         connectionTimeout: 10000,
         greetingTimeout: 10000,
-        socketTimeout: 15000
+        socketTimeout: 15000,
+        tls: { rejectUnauthorized: false }
     });
 }
 
