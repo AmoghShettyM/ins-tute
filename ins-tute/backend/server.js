@@ -601,14 +601,15 @@ app.post('/api/send-otp', otpIpLimiter, async (req, res) => {
             console.error('[OTP Dispatch Notice]:', err.message);
         }
 
-        // If email failed and we are not in dev mode, fail the request
-        if (!emailSent && !isDev) {
+        // If email failed, fail the request - NEVER reveal OTP to the client
+        if (!emailSent) {
+            console.error(`[OTP Error] Failed to send email to ${normalizedEmail}:`, dispatchError?.message);
             return res.status(500).json({
-                error: dispatchError?.message || "Failed to dispatch verification OTP email. Outbound mail blocked by host."
+                error: dispatchError?.message || "Failed to dispatch verification OTP to your email. Outbound mail blocked by host."
             });
         }
 
-        // Save / update OTP document in MongoDB
+        // Save / update OTP document in MongoDB only after successful dispatch
         if (existingOtp) {
             existingOtp.otp = generatedOtp;
             existingOtp.failedAttempts = 0;
@@ -627,17 +628,8 @@ app.post('/api/send-otp', otpIpLimiter, async (req, res) => {
             await newOtpDoc.save();
         }
 
-        if (emailSent) {
-            console.log(`[OTP] Email dispatched successfully to: ${normalizedEmail}`);
-            return res.json({ message: "Verification OTP sent successfully to your email." });
-        } else {
-            // Render free tier blocked outbound SMTP, but in dev mode we gracefully return the code
-            console.log(`[OTP Dev Mode] Code returned for testing: ${generatedOtp}`);
-            return res.json({
-                message: `Verification code generated! (Dev Mode: OTP is ${generatedOtp})`,
-                devOtp: generatedOtp
-            });
-        }
+        console.log(`[OTP] Email dispatched successfully to: ${normalizedEmail}`);
+        return res.json({ message: "Verification OTP sent successfully to your email. Please check your inbox." });
     } catch (err) {
         console.error('[OTP Error]:', err);
         res.status(500).json({ error: err.message || "Failed to process verification OTP." });

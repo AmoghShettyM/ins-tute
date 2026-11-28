@@ -67,13 +67,8 @@ export default function Signup() {
 
             if (response.ok) {
                 setOtpSent(true);
-                setCooldown(30);
-                if (data.devOtp) {
-                    setOtp(data.devOtp);
-                    setSuccess(data.message || `Verification code: ${data.devOtp}`);
-                } else {
-                    setSuccess(data.message || 'Verification OTP sent to your email! Please check your inbox.');
-                }
+                setCooldown(60);
+                setSuccess(data.message || 'Verification OTP sent to your email! Please check your inbox.');
             } else {
                 setError(data.error || 'Failed to send verification OTP.');
             }
