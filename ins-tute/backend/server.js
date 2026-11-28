@@ -339,52 +339,88 @@ function escapeRegex(text) {
 // Notify certified teachers, student, and admin via Email when a student requests a session
 async function notifySubjectTeachers(subject, studentName, doubtDescription, studentEmail) {
     try {
-        const trimmedSubject = (subject || '').trim();
-        console.log(`[Notification] Processing notifications for subject: "${trimmedSubject}"`);
+        const rawSubject = (subject || '').trim();
+        const unescapedSubject = rawSubject
+            .replace(/&amp;/g, '&')
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"')
+            .replace(/&#x27;/g, "'")
+            .trim();
 
-        const safeSubject = escapeRegex(trimmedSubject);
-        const subjectRegex = new RegExp(`^${safeSubject}$`, 'i');
-        const subjectSubstrRegex = new RegExp(safeSubject, 'i');
+        console.log(`[Notification] Processing notifications for subject: "${rawSubject}" (unescaped: "${unescapedSubject}")`);
 
-        // Query approved tutors matching this subject
-        const approvedTutors = await Application.find({
+        const safeSubject = escapeRegex(rawSubject);
+        const unescapedSafe = escapeRegex(unescapedSubject);
+        const subjectRegex = new RegExp(`^(${safeSubject}|${unescapedSafe})$`, 'i');
+        const subjectSubstrRegex = new RegExp(`(${safeSubject}|${unescapedSafe})`, 'i');
+
+        // Query approved tutors in Application collection matching this subject
+        let approvedTutors = await Application.find({
             status: { $regex: /^approved$/i },
             $or: [
                 { subjects: subjectRegex },
                 { subjects: subjectSubstrRegex },
-                { subjects: trimmedSubject },
+                { subjects: rawSubject },
+                { subjects: unescapedSubject },
                 { subject: subjectRegex },
                 { subject: subjectSubstrRegex },
-                { subject: trimmedSubject }
+                { subject: rawSubject },
+                { subject: unescapedSubject }
             ]
         });
 
-        console.log(`[Notification] Found ${approvedTutors.length} approved teacher(s) for "${trimmedSubject}":`, approvedTutors.map(t => t.email));
+        // Also query User collection for any accounts with role 'tutor'
+        const tutorUsers = await User.find({ role: 'tutor' });
 
-        const transporter = getTransporter();
-        if (!transporter) {
-            console.warn('[Notification] Email credentials not properly configured in .env');
-            return { success: false, error: "Email credentials not configured in .env" };
-        }
-
-        const adminEmail = (process.env.ADMIN_EMAIL || process.env.EMAIL_USER || '').trim();
-        const emailTasks = [];
+        // Build a deduplicated map of recipient tutors (email -> name)
+        const recipientTutors = new Map();
 
         if (approvedTutors && approvedTutors.length > 0) {
-            approvedTutors.forEach(tutor => {
-                if (!tutor.email) return;
+            approvedTutors.forEach(t => {
+                if (t.email && t.email.trim()) {
+                    recipientTutors.set(t.email.toLowerCase().trim(), t.name || 'Tutor');
+                }
+            });
+        }
+
+        // If no specific subject match was found in applications, notify all approved tutors and tutor users
+        if (recipientTutors.size === 0) {
+            console.log(`[Notification] No specific subject tutors matched. Checking all approved applications and tutor users...`);
+            const allApprovedApps = await Application.find({ status: { $regex: /^approved$/i } });
+            allApprovedApps.forEach(t => {
+                if (t.email && t.email.trim()) {
+                    recipientTutors.set(t.email.toLowerCase().trim(), t.name || 'Tutor');
+                }
+            });
+            tutorUsers.forEach(u => {
+                if (u.email && u.email.trim() && !recipientTutors.has(u.email.toLowerCase().trim())) {
+                    recipientTutors.set(u.email.toLowerCase().trim(), u.name || 'Tutor');
+                }
+            });
+        }
+
+        console.log(`[Notification] Dispatching notifications to ${recipientTutors.size} teacher(s):`, Array.from(recipientTutors.keys()));
+
+        const adminEmail = (process.env.ADMIN_EMAIL || process.env.EMAIL_USER || 'amogh@strinttechnologies.com').trim();
+        const displaySubject = unescapedSubject || rawSubject;
+        const emailTasks = [];
+
+        // 1. Notify certified teachers
+        if (recipientTutors.size > 0) {
+            recipientTutors.forEach((tutorName, tutorEmail) => {
                 emailTasks.push(sendEmailViaHttpsOrSmtp({
-                    to: tutor.email,
-                    subject: `New Student Session Request: [${trimmedSubject}]`,
+                    to: tutorEmail,
+                    subject: `New Student Session Request: [${displaySubject}]`,
                     html: `
                         <div style="font-family: Arial, sans-serif; padding: 24px; color: #2d2f31; line-height: 1.6; max-width: 600px; margin: auto; border: 1px solid #e2e8f0; border-radius: 8px;">
                             <h2 style="color: #5624d0; margin-top: 0;">New Student Doubt / Session Request</h2>
-                            <p>Hello <strong>${tutor.name || 'Tutor'}</strong>,</p>
+                            <p>Hello <strong>${tutorName || 'Tutor'}</strong>,</p>
                             <p>A new tutoring session has just been requested in a subject you are certified to teach:</p>
                             
                             <div style="background: #f8fafc; border-left: 4px solid #5624d0; padding: 14px 18px; margin: 18px 0; border-radius: 4px;">
                                 <p style="margin: 0 0 6px 0;"><strong>Student:</strong> ${studentName || 'Student'}</p>
-                                <p style="margin: 0 0 6px 0;"><strong>Subject:</strong> ${trimmedSubject}</p>
+                                <p style="margin: 0 0 6px 0;"><strong>Subject:</strong> ${displaySubject}</p>
                                 <p style="margin: 0;"><strong>Doubt / Issue:</strong> "${doubtDescription || 'No description provided.'}"</p>
                             </div>
 
@@ -403,20 +439,21 @@ async function notifySubjectTeachers(subject, studentName, doubtDescription, stu
                 }));
             });
 
-            const isTutorAdmin = approvedTutors.some(t => (t.email || '').toLowerCase() === adminEmail.toLowerCase());
-            if (!isTutorAdmin && adminEmail) {
+            // Admin notification
+            const isAdminNotified = recipientTutors.has(adminEmail.toLowerCase());
+            if (!isAdminNotified && adminEmail) {
                 emailTasks.push(sendEmailViaHttpsOrSmtp({
                     to: adminEmail,
-                    subject: `[Admin Notice] New Session Request: [${trimmedSubject}] by ${studentName || 'Student'}`,
+                    subject: `[Admin Notice] New Session Request: [${displaySubject}] by ${studentName || 'Student'}`,
                     html: `
                         <div style="font-family: Arial, sans-serif; padding: 24px; color: #2d2f31; line-height: 1.6; max-width: 600px; margin: auto; border: 1px solid #e2e8f0; border-radius: 8px;">
                             <h2 style="color: #5624d0; margin-top: 0;">New Session Request Created</h2>
-                            <p>A new tutoring request has been submitted and dispatched to ${approvedTutors.length} certified tutor(s):</p>
+                            <p>A new tutoring request has been submitted and dispatched to ${recipientTutors.size} certified tutor(s):</p>
                             <div style="background: #f8fafc; border-left: 4px solid #5624d0; padding: 14px 18px; margin: 18px 0; border-radius: 4px;">
                                 <p style="margin: 0 0 6px 0;"><strong>Student:</strong> ${studentName || 'Student'} (${studentEmail || 'N/A'})</p>
-                                <p style="margin: 0 0 6px 0;"><strong>Subject:</strong> ${trimmedSubject}</p>
+                                <p style="margin: 0 0 6px 0;"><strong>Subject:</strong> ${displaySubject}</p>
                                 <p style="margin: 0 0 6px 0;"><strong>Doubt:</strong> "${doubtDescription || 'No description provided.'}"</p>
-                                <p style="margin: 0;"><strong>Notified Tutors:</strong> ${approvedTutors.map(t => t.email).join(', ')}</p>
+                                <p style="margin: 0;"><strong>Notified Tutors:</strong> ${Array.from(recipientTutors.keys()).join(', ')}</p>
                             </div>
                             <p style="color: #94a3b8; font-size: 12px; margin: 0;">Ins-Tute by Strint Technologies • Admin Monitor</p>
                             <p style="color: #94a3b8; font-size: 12px; margin: 4px 0 0 0;"><a href="https://strinttechnologies.com/" style="color: #7c3aed; text-decoration: none;">https://strinttechnologies.com/</a> • Contact: <a href="mailto:hr@strinttechnologies.com" style="color: #7c3aed; text-decoration: none;">hr@strinttechnologies.com</a></p>
@@ -425,29 +462,32 @@ async function notifySubjectTeachers(subject, studentName, doubtDescription, stu
                 }));
             }
         } else {
-            emailTasks.push(sendEmailViaHttpsOrSmtp({
-                to: adminEmail,
-                subject: `⚠️ [No Tutors Matched] New Session Request in: [${trimmedSubject}]`,
-                html: `
-                    <div style="font-family: Arial, sans-serif; padding: 24px; color: #2d2f31; line-height: 1.6; max-width: 600px; margin: auto; border: 1px solid #fecaca; border-radius: 8px;">
-                        <h2 style="color: #dc2626; margin-top: 0;">No Certified Tutors Available for Subject</h2>
-                        <p>A student requested a session, but <strong>no approved tutors</strong> are currently certified for <strong style="color: #5624d0;">${trimmedSubject}</strong>.</p>
-                        
-                        <div style="background: #fef2f2; border-left: 4px solid #dc2626; padding: 14px 18px; margin: 18px 0; border-radius: 4px;">
-                            <p style="margin: 0 0 6px 0;"><strong>Student:</strong> ${studentName || 'Student'} (${studentEmail || 'N/A'})</p>
-                            <p style="margin: 0 0 6px 0;"><strong>Subject:</strong> ${trimmedSubject}</p>
-                            <p style="margin: 0;"><strong>Doubt:</strong> "${doubtDescription || 'No description provided.'}"</p>
-                        </div>
+            console.warn(`[Notification] No approved tutors exist on platform for "${displaySubject}". Notifying admin...`);
+            if (adminEmail) {
+                emailTasks.push(sendEmailViaHttpsOrSmtp({
+                    to: adminEmail,
+                    subject: `⚠️ [No Tutors Matched] New Session Request in: [${displaySubject}]`,
+                    html: `
+                        <div style="font-family: Arial, sans-serif; padding: 24px; color: #2d2f31; line-height: 1.6; max-width: 600px; margin: auto; border: 1px solid #fecaca; border-radius: 8px;">
+                            <h2 style="color: #dc2626; margin-top: 0;">No Certified Tutors Available for Subject</h2>
+                            <p>A student requested a session, but <strong>no approved tutors</strong> are currently registered for <strong style="color: #5624d0;">${displaySubject}</strong>.</p>
+                            
+                            <div style="background: #fef2f2; border-left: 4px solid #dc2626; padding: 14px 18px; margin: 18px 0; border-radius: 4px;">
+                                <p style="margin: 0 0 6px 0;"><strong>Student:</strong> ${studentName || 'Student'} (${studentEmail || 'N/A'})</p>
+                                <p style="margin: 0 0 6px 0;"><strong>Subject:</strong> ${displaySubject}</p>
+                                <p style="margin: 0;"><strong>Doubt:</strong> "${doubtDescription || 'No description provided.'}"</p>
+                            </div>
 
-                        <p>Please review pending teacher applications in the Admin portal to approve teachers for this subject:</p>
-                        <div style="margin: 20px 0;">
-                            <a href="${CLIENT_URL}/admin" style="background: #dc2626; color: white; padding: 10px 22px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">Open Admin Review</a>
+                            <p>Please review pending teacher applications in the Admin portal to approve teachers for this subject:</p>
+                            <div style="margin: 20px 0;">
+                                <a href="${CLIENT_URL}/admin" style="background: #dc2626; color: white; padding: 10px 22px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">Open Admin Review</a>
+                            </div>
+                            <hr style="border: none; border-top: 1px solid #fed7d7; margin: 20px 0 12px 0;" />
+                            <p style="color: #94a3b8; font-size: 12px; margin: 0;">Ins-Tute by Strint Technologies • <a href="https://strinttechnologies.com/" style="color: #dc2626; text-decoration: none;">https://strinttechnologies.com/</a> • <a href="mailto:hr@strinttechnologies.com" style="color: #dc2626; text-decoration: none;">hr@strinttechnologies.com</a></p>
                         </div>
-                        <hr style="border: none; border-top: 1px solid #fed7d7; margin: 20px 0 12px 0;" />
-                        <p style="color: #94a3b8; font-size: 12px; margin: 0;">Ins-Tute by Strint Technologies • <a href="https://strinttechnologies.com/" style="color: #dc2626; text-decoration: none;">https://strinttechnologies.com/</a> • <a href="mailto:hr@strinttechnologies.com" style="color: #dc2626; text-decoration: none;">hr@strinttechnologies.com</a></p>
-                    </div>
-                `
-            }));
+                    `
+                }));
+            }
         }
 
         if (studentEmail) {
