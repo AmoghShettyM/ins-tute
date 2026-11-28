@@ -197,11 +197,46 @@ function optionalToken(req, res, next) {
     next();
 }
 
-// --- Email Dispatch Helper (HTTPS Resend/Brevo APIs + SMTP Fallback) ---
+// --- Email Dispatch Helper (HTTPS Brevo / Resend APIs + SMTP Fallback) ---
 // Render free tier blocks outbound SMTP ports (25, 465, 587).
-// HTTPS APIs over port 443 (Resend or Brevo) work without port blocking.
+// HTTPS APIs over port 443 (Brevo or Resend) work without port blocking.
 async function sendEmailViaHttpsOrSmtp({ to, subject, html, text }) {
-    // 1. Try Resend HTTP API (Port 443 - recommended for Render)
+    // 1. Try Brevo HTTP API (Port 443 - sends to any email address)
+    const brevoApiKey = (process.env.BREVO_API_KEY || '').trim();
+    if (brevoApiKey) {
+        try {
+            console.log(`[Email] Dispatching to ${to} via Brevo HTTPS API...`);
+            const senderEmail = (process.env.BREVO_FROM_EMAIL || process.env.EMAIL_USER || 'amoghshettym@gmail.com').trim();
+            const senderName = process.env.BREVO_FROM_NAME || 'Ins-Tute by Strint Technologies';
+            const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+                method: 'POST',
+                headers: {
+                    'api-key': brevoApiKey,
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json'
+                },
+                body: JSON.stringify({
+                    sender: { name: senderName, email: senderEmail },
+                    to: [{ email: to }],
+                    subject,
+                    htmlContent: html,
+                    textContent: text || ''
+                })
+            });
+            const data = await res.json();
+            if (res.ok) {
+                console.log(`[Email] Brevo API dispatched successfully (messageId: ${data.messageId}) to ${to}`);
+                return { success: true, provider: 'brevo', messageId: data.messageId };
+            }
+            console.warn(`[Email] Brevo API error response:`, data);
+            throw new Error(data.message || `Brevo dispatch failed (${res.status}): ${JSON.stringify(data)}`);
+        } catch (brevoErr) {
+            console.error(`[Email] Brevo API request failed:`, brevoErr.message);
+            throw brevoErr;
+        }
+    }
+
+    // 2. Try Resend HTTP API (Port 443)
     const resendApiKey = (process.env.RESEND_API_KEY || '').trim();
     if (resendApiKey) {
         try {
@@ -234,38 +269,6 @@ async function sendEmailViaHttpsOrSmtp({ to, subject, html, text }) {
         }
     }
 
-    // 2. Try Brevo HTTP API (Port 443)
-    const brevoApiKey = (process.env.BREVO_API_KEY || '').trim();
-    if (brevoApiKey) {
-        try {
-            console.log(`[Email] Dispatching to ${to} via Brevo HTTPS API...`);
-            const senderEmail = (process.env.BREVO_FROM_EMAIL || process.env.EMAIL_USER || 'noreply@strinttechnologies.com').trim();
-            const senderName = process.env.BREVO_FROM_NAME || 'Ins-Tute';
-            const res = await fetch('https://api.brevo.com/v3/smtp/email', {
-                method: 'POST',
-                headers: {
-                    'api-key': brevoApiKey,
-                    'Content-Type': 'application/json',
-                    'Accept': 'application/json'
-                },
-                body: JSON.stringify({
-                    sender: { name: senderName, email: senderEmail },
-                    to: [{ email: to }],
-                    subject,
-                    htmlContent: html
-                })
-            });
-            const data = await res.json();
-            if (res.ok) {
-                console.log(`[Email] Brevo API dispatched successfully (messageId: ${data.messageId}) to ${to}`);
-                return { success: true, provider: 'brevo', messageId: data.messageId };
-            }
-            console.warn(`[Email] Brevo API error response:`, data);
-        } catch (brevoErr) {
-            console.error(`[Email] Brevo API request failed:`, brevoErr.message);
-        }
-    }
-
     // 3. Fallback to Nodemailer SMTP transporter
     const transporter = getTransporter();
     if (transporter) {
@@ -282,7 +285,7 @@ async function sendEmailViaHttpsOrSmtp({ to, subject, html, text }) {
         return { success: true, provider: 'smtp', messageId: info.messageId };
     }
 
-    throw new Error('No email service configured. Please set RESEND_API_KEY or EMAIL_USER/EMAIL_PASS on server.');
+    throw new Error('No email service configured. Please set BREVO_API_KEY or RESEND_API_KEY on server.');
 }
 
 // --- Nodemailer Transporter Helper ---
