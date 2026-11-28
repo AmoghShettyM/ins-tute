@@ -25,19 +25,23 @@ app.set('trust proxy', 1);
 const server = http.createServer(app);
 
 // Environment & Configuration
+const clientUrlEnv = (process.env.CLIENT_URL || '').trim().replace(/\/+$/, '');
+const CLIENT_URL = (clientUrlEnv && !clientUrlEnv.includes('your-actual-vercel-url'))
+    ? clientUrlEnv
+    : 'https://ins-tute.vercel.app';
+
 const rawClientUrls = (process.env.CLIENT_URL || 'http://localhost:3000')
     .split(',')
     .map(url => url.trim().replace(/\/+$/, ''))
     .filter(Boolean);
 
 const allowedOrigins = Array.from(new Set([
+    CLIENT_URL,
     ...rawClientUrls,
     'https://ins-tute.vercel.app',
     'http://localhost:3000',
     'http://127.0.0.1:3000'
 ]));
-
-const CLIENT_URL = allowedOrigins.find(u => u.includes('vercel.app')) || allowedOrigins[0] || 'http://localhost:3000';
 const JWT_SECRET = process.env.JWT_SECRET || 'ins_tute_secure_jwt_token_auth_secret_key_2026_strint_technologies';
 const isProduction = process.env.NODE_ENV === 'production';
 
@@ -208,6 +212,16 @@ async function sendEmailViaHttpsOrSmtp({ to, subject, html, text }) {
             console.log(`[Email] Dispatching to ${to} via Brevo HTTPS API...`);
             const senderEmail = (process.env.BREVO_FROM_EMAIL || process.env.EMAIL_USER || 'amoghshettym@gmail.com').trim();
             const senderName = process.env.BREVO_FROM_NAME || 'Ins-Tute by Strint Technologies';
+            const brevoPayload = {
+                sender: { name: senderName, email: senderEmail },
+                to: [{ email: to }],
+                subject,
+                htmlContent: html
+            };
+            if (text && text.trim()) {
+                brevoPayload.textContent = text.trim();
+            }
+
             const res = await fetch('https://api.brevo.com/v3/smtp/email', {
                 method: 'POST',
                 headers: {
@@ -215,13 +229,7 @@ async function sendEmailViaHttpsOrSmtp({ to, subject, html, text }) {
                     'Content-Type': 'application/json',
                     'Accept': 'application/json'
                 },
-                body: JSON.stringify({
-                    sender: { name: senderName, email: senderEmail },
-                    to: [{ email: to }],
-                    subject,
-                    htmlContent: html,
-                    textContent: text || ''
-                })
+                body: JSON.stringify(brevoPayload)
             });
             const data = await res.json();
             if (res.ok) {
@@ -425,11 +433,16 @@ async function notifySubjectTeachers(subject, studentName, doubtDescription, stu
                             </div>
 
                             <p>Log in to your Ins-Tute account to accept this request and launch the live workspace:</p>
-                            <div style="margin: 20px 0;">
-                                <a href="${CLIENT_URL}/tutor" style="background: #5624d0; color: white; padding: 10px 22px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">Open Tutor Feed</a>
-                                &nbsp;&nbsp;
-                                <a href="${CLIENT_URL}/tutor-dashboard" style="background: #10b981; color: white; padding: 10px 22px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">Tutor Dashboard</a>
-                            </div>
+                            <table border="0" cellpadding="0" cellspacing="0" style="margin: 20px 0;">
+                                <tr>
+                                    <td style="padding-right: 12px; padding-bottom: 8px;">
+                                        <a href="${CLIENT_URL}/tutor" target="_blank" rel="noopener noreferrer" style="background-color: #5624d0; color: #ffffff !important; padding: 12px 22px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block; font-size: 14px; font-family: Arial, sans-serif;">Open Tutor Feed</a>
+                                    </td>
+                                    <td style="padding-bottom: 8px;">
+                                        <a href="${CLIENT_URL}/tutor-dashboard" target="_blank" rel="noopener noreferrer" style="background-color: #10b981; color: #ffffff !important; padding: 12px 22px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block; font-size: 14px; font-family: Arial, sans-serif;">Tutor Dashboard</a>
+                                    </td>
+                                </tr>
+                            </table>
                             <p style="color: #6a6f73; font-size: 13px;">You earn 50 credits for every session you complete!</p>
                             <hr style="border: none; border-top: 1px solid #d1d7dc; margin: 24px 0 16px 0;" />
                             <p style="color: #94a3b8; font-size: 12px; margin: 0;">Ins-Tute by Strint Technologies • Automated Academic Notification</p>
@@ -493,20 +506,24 @@ async function notifySubjectTeachers(subject, studentName, doubtDescription, stu
         if (studentEmail) {
             emailTasks.push(sendEmailViaHttpsOrSmtp({
                 to: studentEmail,
-                subject: `Session Request Confirmation: [${trimmedSubject}]`,
+                subject: `Session Request Confirmation: [${displaySubject}]`,
                 html: `
                     <div style="font-family: Arial, sans-serif; padding: 24px; color: #2d2f31; line-height: 1.6; max-width: 600px; margin: auto; border: 1px solid #e2e8f0; border-radius: 8px;">
                         <h2 style="color: #5624d0; margin-top: 0;">Your Session Request is Live!</h2>
                         <p>Hello <strong>${studentName || 'Learner'}</strong>,</p>
-                        <p>Your tutoring request in <strong style="color: #5624d0;">${trimmedSubject}</strong> has been received and 50 credits have been deducted.</p>
+                        <p>Your tutoring request in <strong style="color: #5624d0;">${displaySubject}</strong> has been received and 50 credits have been deducted.</p>
                         <div style="background: #f8fafc; border-left: 4px solid #5624d0; padding: 14px 18px; margin: 18px 0; border-radius: 4px;">
-                            <p style="margin: 0 0 6px 0;"><strong>Subject:</strong> ${trimmedSubject}</p>
+                            <p style="margin: 0 0 6px 0;"><strong>Subject:</strong> ${displaySubject}</p>
                             <p style="margin: 0;"><strong>Doubt:</strong> "${doubtDescription || ''}"</p>
                         </div>
                         <p>Certified tutors have been notified. Once a tutor accepts your request, your dashboard will immediately update with a button to enter the live workspace.</p>
-                        <div style="margin: 20px 0;">
-                            <a href="${CLIENT_URL}/home" style="background: #5624d0; color: white; padding: 10px 22px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">Go to Dashboard</a>
-                        </div>
+                        <table border="0" cellpadding="0" cellspacing="0" style="margin: 20px 0;">
+                            <tr>
+                                <td>
+                                    <a href="${CLIENT_URL}/home" target="_blank" rel="noopener noreferrer" style="background-color: #5624d0; color: #ffffff !important; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block; font-size: 14px; font-family: Arial, sans-serif;">Go to Dashboard</a>
+                                </td>
+                            </tr>
+                        </table>
                         <hr style="border: none; border-top: 1px solid #d1d7dc; margin: 24px 0 16px 0;" />
                         <p style="color: #94a3b8; font-size: 12px; margin: 0;">Ins-Tute by Strint Technologies</p>
                         <p style="color: #94a3b8; font-size: 12px; margin: 4px 0 0 0;"><a href="https://strinttechnologies.com/" style="color: #7c3aed; text-decoration: none;">https://strinttechnologies.com/</a> • Support: <a href="mailto:hr@strinttechnologies.com" style="color: #7c3aed; text-decoration: none;">hr@strinttechnologies.com</a></p>
