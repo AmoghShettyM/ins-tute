@@ -227,8 +227,10 @@ async function sendEmailViaHttpsOrSmtp({ to, subject, html, text }) {
                 return { success: true, provider: 'resend', id: data.id };
             }
             console.warn(`[Email] Resend API error response:`, data);
+            throw new Error(data.message || `Resend dispatch failed (${res.status}): ${JSON.stringify(data)}`);
         } catch (resendErr) {
             console.error(`[Email] Resend API request failed:`, resendErr.message);
+            throw resendErr;
         }
     }
 
