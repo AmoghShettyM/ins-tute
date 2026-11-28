@@ -200,31 +200,44 @@ function optionalToken(req, res, next) {
 // --- Nodemailer Transporter Helper ---
 function getTransporter() {
     const emailUser = (process.env.EMAIL_USER || '').trim();
-    const rawPass = (process.env.EMAIL_PASS || '').trim();
+    const rawPass = (process.env.EMAIL_PASS || '').trim().replace(/^["']|["']$/g, '');
 
     if (!emailUser || !rawPass) {
+        console.warn('[Email] Missing EMAIL_USER or EMAIL_PASS environment variables.');
         return null;
     }
 
-    if (process.env.EMAIL_HOST) {
+    const host = (process.env.EMAIL_HOST || (emailUser.includes('strinttechnologies.com') ? 'mail.strinttechnologies.com' : '')).trim();
+
+    if (host) {
+        const port = parseInt(process.env.EMAIL_PORT || '465', 10);
+        const secure = process.env.EMAIL_SECURE !== 'false' && port === 465;
+        console.log(`[Email] Configuring SMTP transporter for ${host}:${port} (secure: ${secure})`);
         return nodemailer.createTransport({
-            host: process.env.EMAIL_HOST.trim(),
-            port: parseInt(process.env.EMAIL_PORT || '465', 10),
-            secure: process.env.EMAIL_SECURE !== 'false',
+            host,
+            port,
+            secure,
             auth: {
                 user: emailUser,
                 pass: rawPass
             },
+            connectionTimeout: 10000,
+            greetingTimeout: 10000,
+            socketTimeout: 15000,
             tls: { rejectUnauthorized: false }
         });
     }
 
+    console.log('[Email] Configuring default Gmail transporter');
     return nodemailer.createTransport({
         service: 'gmail',
         auth: {
             user: emailUser,
             pass: rawPass.replace(/\s+/g, '')
-        }
+        },
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000
     });
 }
 
@@ -485,10 +498,13 @@ app.post('/api/send-otp', otpIpLimiter, async (req, res) => {
 
         const transporter = getTransporter();
         if (!transporter) {
-            return res.status(500).json({ error: "Email service is temporarily unavailable." });
+            console.error('[OTP] No email transporter available. Check EMAIL_USER and EMAIL_PASS on server.');
+            return res.status(500).json({ error: "Email service is temporarily unavailable. Server email credentials missing." });
         }
 
         const senderEmail = (process.env.EMAIL_USER || 'amogh@strinttechnologies.com').trim();
+        console.log(`[OTP] Sending verification email to ${normalizedEmail} from ${senderEmail}...`);
+
         await transporter.sendMail({
             from: `"Ins-Tute by Strint Technologies" <${senderEmail}>`,
             to: normalizedEmail,
@@ -513,10 +529,11 @@ app.post('/api/send-otp', otpIpLimiter, async (req, res) => {
             `
         });
 
+        console.log(`[OTP] Email dispatched successfully to: ${normalizedEmail}`);
         res.json({ message: "Verification OTP sent successfully to your email." });
     } catch (err) {
         console.error('[OTP Error]:', err);
-        res.status(500).json({ error: isProduction ? "Failed to dispatch verification OTP." : err.message });
+        res.status(500).json({ error: err.message || "Failed to dispatch verification OTP." });
     }
 });
 
