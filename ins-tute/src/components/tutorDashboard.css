@@ -1,0 +1,174 @@
+.tutor-dashboard-container {
+    max-width: 900px;
+    margin: 40px auto;
+    padding: 20px;
+    font-family: 'Inter', sans-serif;
+}
+
+.tutor-loading {
+    padding: 40px;
+    text-align: center;
+    font-family: 'Inter', sans-serif;
+    color: #4b5563;
+}
+
+.tutor-header-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 24px;
+}
+
+.tutor-header-row h2 {
+    margin: 0;
+    color: #1f2937;
+}
+
+.tutor-back-btn {
+    background: #f3f4f6;
+    border: 1px solid #d1d5db;
+    padding: 8px 16px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: 500;
+    color: #374151;
+    transition: background 0.2s;
+}
+
+.tutor-back-btn:hover {
+    background: #e5e7eb;
+}
+
+.tutor-welcome-text {
+    color: #4b5563;
+    margin-bottom: 24px;
+    font-size: 15px;
+}
+
+.tutor-error-banner {
+    background: #fee2e2;
+    color: #991b1b;
+    padding: 12px;
+    border-radius: 6px;
+    margin-bottom: 16px;
+    font-size: 14px;
+}
+
+.tutor-empty-state {
+    background: #f9fafb;
+    border: 1px solid #e5e7eb;
+    padding: 40px;
+    text-align: center;
+    border-radius: 8px;
+    color: #6b7280;
+    font-size: 15px;
+}
+
+.tutor-requests-grid {
+    display: grid;
+    gap: 16px;
+}
+
+.tutor-request-card {
+    background: #fff;
+    border: 1px solid #e5e7eb;
+    border-radius: 8px;
+    padding: 20px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+    transition: box-shadow 0.2s;
+}
+
+.tutor-request-card:hover {
+    box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);
+}
+
+.tutor-card-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    margin-bottom: 12px;
+}
+
+.tutor-subject-badge {
+    background: #ede9fe;
+    color: #6d28d9;
+    padding: 4px 10px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.tutor-student-name {
+    margin: 8px 0 4px 0;
+    font-size: 18px;
+    color: #1f2937;
+}
+
+.tutor-date-label {
+    font-size: 12px;
+    color: #9ca3af;
+}
+
+.tutor-status-badge {
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.status-pending {
+    background: #fef3c7;
+    color: #b45309;
+}
+
+.status-accepted {
+    background: #d1fae5;
+    color: #065f46;
+}
+
+.tutor-description-box {
+    color: #4b5563;
+    font-size: 14px;
+    line-height: 1.5;
+    margin: 12px 0;
+    background: #f9fafb;
+    padding: 12px;
+    border-radius: 6px;
+    border-left: 3px solid #7c3aed;
+}
+
+.tutor-action-row {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 16px;
+}
+
+.tutor-accept-btn {
+    background: #7c3aed;
+    color: #fff;
+    border: none;
+    padding: 10px 20px;
+    border-radius: 6px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.tutor-accept-btn:hover {
+    background: #6d28d9;
+}
+
+.tutor-enter-btn {
+    background: #059669;
+    color: #fff;
+    border: none;
+    padding: 10px 20px;
+    border-radius: 6px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.tutor-enter-btn:hover {
+    background: #047857;
+}

@@ -1,0 +1,145 @@
+.verify-container {
+    min-height: 100vh;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    background-color: #f7f9fa;
+    padding: 40px 20px;
+    font-family: Arial, sans-serif;
+}
+
+.verify-card {
+    background: #ffffff;
+    padding: 40px;
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+    width: 100%;
+    max-width: 500px;
+    border: 1px solid #d1d7dc;
+}
+
+.verify-card h2 {
+    font-size: 24px;
+    font-weight: 700;
+    color: #2d2f31;
+    margin-bottom: 8px;
+}
+
+.verify-subtitle {
+    font-size: 14px;
+    color: #6a6f73;
+    margin-bottom: 24px;
+    line-height: 1.4;
+}
+
+.verify-form {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+}
+
+.input-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    text-align: left;
+}
+
+.input-group label {
+    font-size: 14px;
+    font-weight: 700;
+    color: #2d2f31;
+}
+
+.input-group input[type="text"],
+.input-group input[type="email"],
+.input-group input[type="number"],
+.input-group select {
+    padding: 12px;
+    border: 1px solid #1c1d1f;
+    border-radius: 4px;
+    font-size: 14px;
+    color: #2d2f31;
+    outline: none;
+    background-color: #ffffff;
+}
+
+.input-group input:focus,
+.input-group select:focus {
+    border-color: #a435f0;
+}
+
+/* Checkbox Alignment & Layout */
+.checkbox-group {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 4px;
+    padding: 4px 0;
+}
+
+.checkbox-label {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    font-size: 14px;
+    font-weight: normal;
+    color: #2d2f31;
+    cursor: pointer;
+    text-align: left;
+    line-height: 1.4;
+}
+
+.checkbox-label input[type="checkbox"] {
+    margin-top: 2px;
+    cursor: pointer;
+    width: 16px;
+    height: 16px;
+    accent-color: #a435f0;
+}
+
+.file-name-hint {
+    font-size: 12px;
+    color: #0f5132;
+    margin-top: 4px;
+    font-weight: 600;
+}
+
+.verify-btn {
+    background-color: #a435f0;
+    color: #ffffff;
+    padding: 14px;
+    font-size: 15px;
+    font-weight: 700;
+    border: none;
+    border-radius: 4px;
+    cursor: pointer;
+    transition: background-color 0.2s;
+    margin-top: 10px;
+}
+
+.verify-btn:hover {
+    background-color: #8710d8;
+}
+
+.error-banner {
+    background-color: #f8d7da;
+    color: #842029;
+    padding: 12px;
+    border-radius: 4px;
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 20px;
+    border: 1px solid #f5c2c7;
+}
+
+.success-banner {
+    background-color: #d1e7dd;
+    color: #0f5132;
+    padding: 12px;
+    border-radius: 4px;
+    font-size: 13px;
+    font-weight: 600;
+    margin-bottom: 20px;
+    border: 1px solid #badbcc;
+}
