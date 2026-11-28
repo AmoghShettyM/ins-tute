@@ -32,21 +32,33 @@ const rawClientUrls = (process.env.CLIENT_URL || 'http://localhost:3000')
 
 const allowedOrigins = Array.from(new Set([
     ...rawClientUrls,
+    'https://ins-tute.vercel.app',
     'http://localhost:3000',
     'http://127.0.0.1:3000'
 ]));
 
-const CLIENT_URL = allowedOrigins[0] || 'http://localhost:3000';
+const CLIENT_URL = allowedOrigins.find(u => u.includes('vercel.app')) || allowedOrigins[0] || 'http://localhost:3000';
 const JWT_SECRET = process.env.JWT_SECRET || 'ins_tute_secure_jwt_token_auth_secret_key_2026_strint_technologies';
 const isProduction = process.env.NODE_ENV === 'production';
 
-const corsOriginChecker = (origin, callback) => {
-    if (!origin) return callback(null, true);
+const isOriginAllowed = (origin) => {
+    if (!origin) return true;
     const normalized = origin.trim().replace(/\/+$/, '');
-    if (allowedOrigins.includes(normalized)) {
-        return callback(null, true);
-    }
+    if (allowedOrigins.includes(normalized)) return true;
+    try {
+        const hostname = new URL(origin).hostname;
+        if (hostname === 'ins-tute.vercel.app' || hostname.endsWith('.vercel.app')) {
+            return true;
+        }
+    } catch (_) {}
     if (!isProduction && /^http:\/\/localhost:\d+$/.test(normalized)) {
+        return true;
+    }
+    return false;
+};
+
+const corsOriginChecker = (origin, callback) => {
+    if (isOriginAllowed(origin)) {
         return callback(null, true);
     }
     return callback(new Error(`CORS blocked for origin: ${origin}`));
@@ -58,7 +70,12 @@ mongoose.set('strictQuery', true);
 // Socket.io with dynamic CORS
 const io = new Server(server, {
     cors: {
-        origin: allowedOrigins,
+        origin: (origin, callback) => {
+            if (isOriginAllowed(origin)) {
+                return callback(null, true);
+            }
+            return callback(new Error(`CORS blocked for origin: ${origin}`));
+        },
         methods: ["GET", "POST", "PATCH", "DELETE"],
         credentials: true
     }
@@ -404,6 +421,16 @@ async function sendTutorApprovalEmail(tutorEmail, tutorName) {
         console.error('[Notification] Error sending tutor approval email:', err.message);
     }
 }
+
+// --- Health Check Route ---
+app.get('/', (req, res) => {
+    res.json({
+        status: 'online',
+        service: 'Ins-Tute Backend API',
+        database: mongoose.connection.readyState === 1 ? 'connected' : 'connecting_or_disconnected',
+        timestamp: new Date().toISOString()
+    });
+});
 
 // --- Auth Routes ---
 app.post('/api/send-otp', otpIpLimiter, async (req, res) => {
