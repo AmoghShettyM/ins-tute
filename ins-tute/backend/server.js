@@ -461,7 +461,7 @@ app.post('/api/send-otp', otpIpLimiter, async (req, res) => {
             return res.status(400).json({ error: "An account with this email already exists." });
         }
 
-        // Check Otp rate limits
+        // Check Otp rate limits (allow up to 5 attempts per 15 min window)
         const existingOtp = await Otp.findOne({ email: normalizedEmail });
         if (existingOtp) {
             const now = new Date();
@@ -470,30 +470,9 @@ app.post('/api/send-otp', otpIpLimiter, async (req, res) => {
                 const remaining = 60 - diffSeconds;
                 return res.status(429).json({ error: `Please wait ${remaining} seconds before requesting another OTP.` });
             }
-            if (existingOtp.attempts >= 3) {
+            if (existingOtp.attempts >= 5) {
                 return res.status(429).json({ error: "Maximum OTP limit reached for this email. Please try again in 15 minutes." });
             }
-        }
-
-        // Generate 6-digit random numeric OTP
-        const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString();
-
-        if (existingOtp) {
-            existingOtp.otp = generatedOtp;
-            existingOtp.failedAttempts = 0;
-            existingOtp.lastSentAt = new Date();
-            existingOtp.attempts += 1;
-            await existingOtp.save();
-        } else {
-            const newOtpDoc = new Otp({
-                email: normalizedEmail,
-                otp: generatedOtp,
-                attempts: 1,
-                failedAttempts: 0,
-                lastSentAt: new Date(),
-                createdAt: new Date()
-            });
-            await newOtpDoc.save();
         }
 
         const transporter = getTransporter();
@@ -502,9 +481,13 @@ app.post('/api/send-otp', otpIpLimiter, async (req, res) => {
             return res.status(500).json({ error: "Email service is temporarily unavailable. Server email credentials missing." });
         }
 
+        // Generate 6-digit random numeric OTP
+        const generatedOtp = Math.floor(100000 + Math.random() * 900000).toString();
+
         const senderEmail = (process.env.EMAIL_USER || 'amogh@strinttechnologies.com').trim();
         console.log(`[OTP] Sending verification email to ${normalizedEmail} from ${senderEmail}...`);
 
+        // Send email FIRST; only record attempt in database if dispatch succeeds
         await transporter.sendMail({
             from: `"Ins-Tute by Strint Technologies" <${senderEmail}>`,
             to: normalizedEmail,
@@ -528,6 +511,25 @@ app.post('/api/send-otp', otpIpLimiter, async (req, res) => {
                 </div>
             `
         });
+
+        // Save / update OTP document only after successful dispatch
+        if (existingOtp) {
+            existingOtp.otp = generatedOtp;
+            existingOtp.failedAttempts = 0;
+            existingOtp.lastSentAt = new Date();
+            existingOtp.attempts += 1;
+            await existingOtp.save();
+        } else {
+            const newOtpDoc = new Otp({
+                email: normalizedEmail,
+                otp: generatedOtp,
+                attempts: 1,
+                failedAttempts: 0,
+                lastSentAt: new Date(),
+                createdAt: new Date()
+            });
+            await newOtpDoc.save();
+        }
 
         console.log(`[OTP] Email dispatched successfully to: ${normalizedEmail}`);
         res.json({ message: "Verification OTP sent successfully to your email." });
