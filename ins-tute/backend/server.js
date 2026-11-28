@@ -81,10 +81,16 @@ app.use(cors({
 app.use(express.json({ limit: '100kb' }));
 app.use(express.urlencoded({ limit: '100kb', extended: true }));
 
-// Prevent NoSQL Injection by sanitizing req.body, req.query, req.params
-app.use(mongoSanitize({
-    replaceWith: '_'
-}));
+// Prevent NoSQL Injection by sanitizing req.body and req.params (Express 5 compatible)
+app.use((req, res, next) => {
+    if (req.body && typeof req.body === 'object') {
+        mongoSanitize.sanitize(req.body, { replaceWith: '_' });
+    }
+    if (req.params && typeof req.params === 'object') {
+        mongoSanitize.sanitize(req.params, { replaceWith: '_' });
+    }
+    next();
+});
 
 // Connect to Database
 mongoose.connect(process.env.MONGO_URI || 'mongodb://localhost:27017/ins-tute')
@@ -121,6 +127,7 @@ const codeExecLimiter = rateLimit({
     windowMs: 5 * 60 * 1000, // 5 minutes
     max: 15,
     keyGenerator: (req) => req.user?.id || req.user?.email || req.ip,
+    validate: false,
     message: { error: "Code execution rate limit exceeded (maximum 15 executions per 5 minutes)." },
     standardHeaders: true,
     legacyHeaders: false
